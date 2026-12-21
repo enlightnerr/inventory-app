@@ -1,40 +1,53 @@
--- Databricks SQL dashboard: "Inventory overview"
--- Create one dataset per query below (Dashboards -> Create dashboard -> Data -> Create from SQL),
+-- Databricks SQL dashboard: "Inventory overview" (food & beverage)
+-- `python sync/create_dashboard.py` builds and publishes this dashboard for you. To build it by hand,
+-- create one dataset per query below (Dashboards -> Create dashboard -> Data -> Create from SQL),
 -- then add the widget noted above each query. Replace `inventory` if you used another catalog.
 
--- 1) Counter: "Total items"  (value: total_items)
-SELECT COUNT(*) AS total_items
-FROM inventory.gold.current_stock;
-
--- 2) Counter: "Units on hand"  (value: units_on_hand)
-SELECT COALESCE(SUM(quantity), 0) AS units_on_hand
-FROM inventory.gold.current_stock;
-
--- 3) Counter: "Low-stock items"  (value: low_stock_items)
-SELECT COUNT(*) AS low_stock_items
-FROM inventory.gold.current_stock
-WHERE low_stock;
-
--- 4) Table: "Low stock"  (sort by shortfall descending)
+-- 1) Counters: "Products", "Low stock", "Expired or expiring (7 days)", "Waste events (30 days)"
 SELECT
-  sku,
-  name,
-  location,
-  quantity,
-  reorder_point,
-  reorder_point - quantity AS shortfall,
-  updated_at
-FROM inventory.gold.current_stock
-WHERE low_stock
-ORDER BY shortfall DESC, name;
+  COUNT(*) AS total_items,
+  COUNT_IF(low_stock) AS low_stock_items,
+  COUNT_IF(expiry_status IN ('expired', 'expiring')) AS expiring_items,
+  (SELECT COALESCE(SUM(waste_events), 0) FROM inventory.gold.waste_summary
+    WHERE day >= date_sub(current_date(), 30)) AS waste_events_30d
+FROM inventory.gold.current_stock;
 
--- 5) Bar chart (stacked): "Movements over time"  (x: day, y: units_moved, group by: reason)
+-- 2) Table: "Expired and expiring within 7 days"  (use or discount first; FEFO pick list)
+SELECT sku, name, category, location, storage, quantity, unit, expiry_date, days_to_expiry, expiry_status
+FROM inventory.gold.current_stock
+WHERE expiry_status IN ('expired', 'expiring')
+ORDER BY expiry_date, name;
+
+-- 3) Bar chart (stacked): "Movements over time"  (x: day, y: units_moved, group by: reason)
+--    Reasons: receive, pick, adjust, waste.
 SELECT day, reason, movements, units_moved, net_units
 FROM inventory.gold.movement_summary
 WHERE day >= date_sub(current_date(), 30)
 ORDER BY day, reason;
 
--- 6) Bar chart (horizontal): "Top moved items, last 30 days"  (x: units_moved, y: name)
+-- 4) Bar chart (horizontal): "Waste by category, last 30 days"  (x: waste_events, y: category)
+--    Units differ per product (kg, case, bottle), so compare events across categories and
+--    units_wasted only within one product.
+SELECT category, SUM(waste_events) AS waste_events, SUM(units_wasted) AS units_wasted
+FROM inventory.gold.waste_summary
+WHERE day >= date_sub(current_date(), 30)
+GROUP BY category
+ORDER BY waste_events DESC;
+
+-- 5) Table: "Low stock (reorder)"  (sort by shortfall descending; grouped by supplier for ordering)
+SELECT
+  name,
+  category,
+  quantity,
+  unit,
+  reorder_point,
+  reorder_point - quantity AS shortfall,
+  supplier
+FROM inventory.gold.current_stock
+WHERE low_stock
+ORDER BY shortfall DESC, name;
+
+-- 6) Bar chart (horizontal): "Top moved products, last 30 days"  (x: units_moved, y: name)
 SELECT
   i.sku,
   i.name,
@@ -60,6 +73,12 @@ FROM inventory.silver.items
 ORDER BY updated_at DESC
 LIMIT 20;
 
--- 8) Counter (small): "Last sync"
+-- 8) Table: "Allergen register"  (which products carry which allergens)
+SELECT name, category, allergens, supplier
+FROM inventory.gold.current_stock
+WHERE allergens IS NOT NULL
+ORDER BY category, name;
+
+-- 9) Counter (small): "Last sync"
 SELECT MAX(updated_at) AS last_sync, MAX(watermark) AS newest_source_change
 FROM inventory.meta.sync_state;

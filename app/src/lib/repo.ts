@@ -1,7 +1,7 @@
 // Local writes. Every change is applied to IndexedDB and appended to the outbox
 // in the same transaction, so the UI updates instantly and nothing is lost offline.
 import type { InventoryDB } from './db';
-import type { Item, ItemFields, Movement, OutboxOp, Reason } from './types';
+import { STORAGE, type Item, type ItemFields, type Movement, type OutboxOp, type Reason, type Storage } from './types';
 
 const now = () => new Date().toISOString();
 
@@ -14,8 +14,41 @@ function clean(fields: Partial<ItemFields>): Partial<ItemFields> {
   if (fields.barcode !== undefined) out.barcode = fields.barcode?.trim() || null;
   if (fields.location !== undefined) out.location = fields.location?.trim() || 'MAIN';
   if (fields.reorder_point !== undefined) out.reorder_point = Math.max(0, Math.round(fields.reorder_point));
+  if (fields.category !== undefined) out.category = fields.category?.trim() || null;
+  if (fields.unit !== undefined) out.unit = fields.unit?.trim() || 'each';
+  if (fields.storage !== undefined) {
+    const s = (fields.storage ?? 'ambient') as Storage;
+    if (!STORAGE.some((o) => o.value === s)) throw new ValidationError('Storage must be ambient, chilled or frozen.');
+    out.storage = s;
+  }
+  if (fields.expiry_date !== undefined) {
+    const d = fields.expiry_date?.trim() || null;
+    if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new ValidationError('Best-before date must be YYYY-MM-DD.');
+    out.expiry_date = d;
+  }
+  if (fields.allergens !== undefined) out.allergens = normaliseAllergens(fields.allergens);
+  if (fields.supplier !== undefined) out.supplier = fields.supplier?.trim() || null;
   return out;
 }
+
+/** "Milk,  gluten ,milk" -> "milk, gluten" */
+export function normaliseAllergens(raw: string | null | undefined): string | null {
+  const parts = (raw ?? '')
+    .split(/[,;]/)
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  return parts.length ? [...new Set(parts)].join(', ') : null;
+}
+
+/** Defaults for fields an older form or caller may not send. */
+const DEFAULTS: Pick<ItemFields, 'category' | 'unit' | 'storage' | 'expiry_date' | 'allergens' | 'supplier'> = {
+  category: null,
+  unit: 'each',
+  storage: 'ambient',
+  expiry_date: null,
+  allergens: null,
+  supplier: null,
+};
 
 async function assertSkuFree(db: InventoryDB, sku: string, selfId?: string) {
   const clash = await db.items.where('sku').equals(sku).first();
@@ -34,10 +67,11 @@ export async function createItem(
   db: InventoryDB,
   input: ItemFields & { quantity: number },
 ): Promise<Item> {
-  const f = clean(input) as ItemFields;
+  const f = clean({ ...DEFAULTS, ...input }) as ItemFields;
   if (!f.sku || !f.name) throw new ValidationError('SKU and name are required.');
   const item: Item = {
     id: crypto.randomUUID(),
+    ...DEFAULTS,
     ...f,
     quantity: Math.round(input.quantity) || 0,
     version: 0,
@@ -47,11 +81,8 @@ export async function createItem(
   await db.transaction('rw', db.items, db.outbox, async () => {
     await assertSkuFree(db, item.sku);
     await db.items.add(item);
-    const { id, sku, name, barcode, location, quantity, reorder_point } = item;
-    await enqueue(db, id, {
-      kind: 'item.create',
-      item: { id, sku, name, barcode, location, quantity, reorder_point },
-    });
+    const { version: _v, updated_at: _u, deleted_at: _d, ...newItem } = item;
+    await enqueue(db, item.id, { kind: 'item.create', item: newItem });
   });
   return item;
 }

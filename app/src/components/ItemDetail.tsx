@@ -4,13 +4,14 @@ import { db, deviceId } from '../lib/db';
 import { adjustStock, deleteItem, updateItem } from '../lib/repo';
 import { go } from '../lib/router';
 import { useSync } from '../lib/app-context';
-import { isLowStock, type Reason } from '../lib/types';
+import { expiryLabel, expiryStatus, isLowStock, type Reason } from '../lib/types';
 import ItemForm from './ItemForm';
 
 const REASONS: { value: Reason; label: string }[] = [
   { value: 'receive', label: 'Receive' },
   { value: 'pick', label: 'Pick' },
   { value: 'adjust', label: 'Adjust' },
+  { value: 'waste', label: 'Waste' },
 ];
 
 export default function ItemDetail({ id }: { id: string }) {
@@ -49,7 +50,15 @@ export default function ItemDetail({ id }: { id: string }) {
           <>
             <h2>Edit item</h2>
             <ItemForm
-              initial={{ ...item }}
+              initial={{
+                ...item,
+                category: item.category ?? null,
+                unit: item.unit ?? 'each',
+                storage: item.storage ?? 'ambient',
+                expiry_date: item.expiry_date ?? null,
+                allergens: item.allergens ?? null,
+                supplier: item.supplier ?? null,
+              }}
               showQuantity={false}
               submitLabel="Save"
               onCancel={() => setEditing(false)}
@@ -74,12 +83,47 @@ export default function ItemDetail({ id }: { id: string }) {
                 <dd>{item.barcode || '—'}</dd>
               </div>
               <div>
+                <dt>Category</dt>
+                <dd>{item.category || '—'}</dd>
+              </div>
+              <div>
                 <dt>Location</dt>
                 <dd>{item.location || 'MAIN'}</dd>
               </div>
               <div>
+                <dt>Storage</dt>
+                <dd className="capitalize">{item.storage || 'ambient'}</dd>
+              </div>
+              <div>
+                <dt>Best before</dt>
+                <dd>
+                  {item.expiry_date ? (
+                    <>
+                      {new Date(item.expiry_date + 'T00:00:00').toLocaleDateString()}{' '}
+                      {expiryStatus(item) !== 'ok' && (
+                        <span className={`tag ${expiryStatus(item) === 'expired' ? 'danger' : 'warn'}`}>
+                          {expiryLabel(item)}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Supplier</dt>
+                <dd>{item.supplier || '—'}</dd>
+              </div>
+              <div>
+                <dt>Allergens</dt>
+                <dd>{item.allergens || 'None listed'}</dd>
+              </div>
+              <div>
                 <dt>Reorder point</dt>
-                <dd>{item.reorder_point}</dd>
+                <dd>
+                  {item.reorder_point} {item.unit ?? 'each'}
+                </dd>
               </div>
             </dl>
             <div className="actions">
@@ -96,6 +140,7 @@ export default function ItemDetail({ id }: { id: string }) {
 
       <StockAdjuster
         quantity={item.quantity}
+        unit={item.unit ?? 'each'}
         low={isLowStock(item)}
         onApply={async (delta, reason) => {
           await adjustStock(db, id, delta, reason, deviceId());
@@ -147,10 +192,12 @@ export default function ItemDetail({ id }: { id: string }) {
 
 function StockAdjuster({
   quantity,
+  unit,
   low,
   onApply,
 }: {
   quantity: number;
+  unit: string;
   low: boolean;
   onApply: (delta: number, reason: Reason) => Promise<void>;
 }) {
@@ -160,8 +207,12 @@ function StockAdjuster({
   // default reason follows the direction unless the user picked one
   const effectiveReason: Reason = reason ?? (delta >= 0 ? 'receive' : 'pick');
 
+  // receiving adds stock; picking and waste remove it
+  const wrongWay =
+    (effectiveReason === 'receive' && delta < 0) || ((effectiveReason === 'pick' || effectiveReason === 'waste') && delta > 0);
+
   async function apply() {
-    if (!delta) return;
+    if (!delta || wrongWay) return;
     await onApply(delta, effectiveReason);
     setFlash(`${delta > 0 ? '+' : ''}${delta} (${effectiveReason}) saved`);
     setDelta(0);
@@ -174,6 +225,7 @@ function StockAdjuster({
       <div className="on-hand">
         <span className="muted">On hand</span>
         <span className={`qty-big ${low ? 'low' : ''}`}>{quantity}</span>
+        <span className="muted">{unit}</span>
         {low && <span className="tag warn">Low stock</span>}
       </div>
 
@@ -213,10 +265,15 @@ function StockAdjuster({
         <button className="btn" disabled={!delta} onClick={() => setDelta(0)}>
           Reset
         </button>
-        <button className="btn primary big" disabled={!delta} onClick={apply}>
+        <button className="btn primary big" disabled={!delta || wrongWay} onClick={apply}>
           {delta ? `Apply ${delta > 0 ? '+' : ''}${delta} → ${quantity + delta}` : 'Apply'}
         </button>
       </div>
+      {wrongWay && (
+        <p className="error">
+          {effectiveReason === 'receive' ? 'Receiving adds stock: use +.' : `${effectiveReason === 'waste' ? 'Waste' : 'Picking'} removes stock: use −.`}
+        </p>
+      )}
       {flash && <p className="flash">{flash}</p>}
     </div>
   );

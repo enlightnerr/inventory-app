@@ -58,7 +58,8 @@ def test_values_clause_and_chunking_respect_param_limit():
         sql, params = sync.values_clause(p, sync.ITEM_COLS)
         assert len(params) <= sync.MAX_PARAMS
         assert sql.count("(CAST(") == len(p)
-        assert "CAST(:p0_8 AS TIMESTAMP)" in sql  # updated_at
+        assert f"CAST(:p0_{sync.ITEM_COLS.index('updated_at')} AS TIMESTAMP)" in sql
+        assert f"CAST(:p0_{sync.ITEM_COLS.index('expiry_date')} AS DATE)" in sql
 
 
 def test_setup_statements_rename_catalog():
@@ -82,13 +83,28 @@ def ts(seconds: int) -> str:
     return sync.iso(T0 + timedelta(seconds=seconds))
 
 
-def item(i: int, version: int = 1, t: int = 0, qty: int = 10, deleted: int | None = None, name: str | None = None):
+def item(
+    i: int,
+    version: int = 1,
+    t: int = 0,
+    qty: int = 10,
+    deleted: int | None = None,
+    name: str | None = None,
+    expiry: str | None = None,
+    category: str | None = "Dairy",
+):
     return {
         "id": f"00000000-0000-0000-0000-{i:012d}",
         "sku": f"SKU-{i}",
         "name": name or f"Item {i}",
         "barcode": None,
         "location": "MAIN",
+        "category": category,
+        "unit": "each",
+        "storage": "chilled",
+        "expiry_date": expiry,
+        "allergens": "milk",
+        "supplier": "Test Supplier",
         "quantity": qty,
         "reorder_point": 5,
         "version": version,
@@ -97,12 +113,12 @@ def item(i: int, version: int = 1, t: int = 0, qty: int = 10, deleted: int | Non
     }
 
 
-def move(i: int, item_i: int, delta: int, t: int):
+def move(i: int, item_i: int, delta: int, t: int, reason: str | None = None):
     return {
         "id": f"m-{i}",
         "item_id": f"00000000-0000-0000-0000-{item_i:012d}",
         "delta": delta,
-        "reason": "pick" if delta < 0 else "receive",
+        "reason": reason or ("pick" if delta < 0 else "receive"),
         "device_id": "test",
         "created_at": ts(t),
         "received_at": ts(t),
@@ -113,6 +129,10 @@ def to_duck(sql: str) -> str:
     sql = re.sub(r":(\w+)", r"$\1", sql)
     sql = sql.replace("current_timestamp()", "now()")
     sql = sql.replace("USING DELTA", "")
+    sql = sql.replace("DESCRIBE TABLE", "DESCRIBE")
+    sql = sql.replace("datediff(DAY,", "datediff('day',")
+    sql = re.sub(r"date_add\(current_date\(\), (\d+)\)", r"(current_date + \1)", sql)
+    sql = sql.replace("current_date()", "current_date")
     # DuckDB TIMESTAMP has no zone; feed it UTC wall time
     return sql.replace("AS TIMESTAMP)", "AS TIMESTAMPTZ)::TIMESTAMP")
 
@@ -213,3 +233,57 @@ def test_watermark_written_and_read(cur):
     sync.write_watermark(cur, "inventory", "items", "2026-12-21T11:00:00.000000+00:00", 1)
     marks = sync.read_watermarks(cur, "inventory")
     assert marks == {"items": "2026-12-21T11:00:00.000000+00:00", "stock_movements": None}
+
+
+def days_from_today(n: int) -> str:
+    from datetime import date
+    return (date.today() + timedelta(days=n)).isoformat()
+
+
+def test_food_fields_reach_silver_and_expiry_status(cur):
+    run_once(
+        cur,
+        [
+            item(1, expiry=days_from_today(-1)),
+            item(2, expiry=days_from_today(3)),
+            item(3, expiry=days_from_today(60)),
+            item(4, expiry=None),
+        ],
+        [],
+    )
+    rows = q(cur, "SELECT sku, expiry_status, days_to_expiry FROM inventory.gold.current_stock ORDER BY sku")
+    assert rows == [("SKU-1", "expired", -1), ("SKU-2", "expiring", 3), ("SKU-3", "ok", 60), ("SKU-4", "no date", None)]
+    assert q(cur, "SELECT DISTINCT category, unit, storage, allergens FROM inventory.silver.items") == [
+        ("Dairy", "each", "chilled", "milk")
+    ]
+
+
+def test_waste_summary_by_category(cur):
+    run_once(
+        cur,
+        [item(1, category="Dairy"), item(2, category="Bakery"), item(3, category=None)],
+        [
+            move(1, 1, -2, 0, "waste"),
+            move(2, 1, -3, 1, "waste"),
+            move(3, 2, -1, 2, "waste"),
+            move(4, 3, -4, 3, "waste"),
+            move(5, 1, -9, 4, "pick"),  # not waste
+        ],
+    )
+    rows = sorted(q(cur, "SELECT category, waste_events, units_wasted FROM inventory.gold.waste_summary"))
+    assert rows == [("Bakery", 1, 1), ("Dairy", 2, 5), ("Uncategorised", 1, 4)]
+
+
+def test_ensure_schema_upgrades_tables_from_the_first_release(cur):
+    # simulate tables created before the food & beverage columns existed
+    for table in ("inventory.bronze.items_raw", "inventory.silver.items"):
+        for col in sync.ADDED_ITEM_COLS:
+            cur.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    assert sync.missing_columns(sync.table_columns(cur, "inventory.silver.items")) == sync.ADDED_ITEM_COLS
+
+    assert sync.ensure_schema(cur, "inventory") is True
+    sync.refresh_views(cur, "inventory")
+    assert sync.ensure_schema(cur, "inventory") is False  # second run: nothing to add
+
+    run_once(cur, [item(1, expiry=days_from_today(2))], [])
+    assert q(cur, "SELECT sku, expiry_status FROM inventory.gold.current_stock") == [("SKU-1", "expiring")]

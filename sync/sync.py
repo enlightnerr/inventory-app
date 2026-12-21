@@ -34,10 +34,26 @@ PAGE_SIZE = 1000
 MAX_PARAMS = 250  # named parameters per statement; keep statements small
 EPOCH = "1970-01-01T00:00:00+00:00"
 
-ITEM_COLS = ["id", "sku", "name", "barcode", "location", "quantity", "reorder_point", "version", "updated_at", "deleted_at"]
+ITEM_COLS = [
+    "id", "sku", "name", "barcode", "location",
+    "category", "unit", "storage", "expiry_date", "allergens", "supplier",
+    "quantity", "reorder_point", "version", "updated_at", "deleted_at",
+]
 MOVE_COLS = ["id", "item_id", "delta", "reason", "device_id", "created_at", "received_at"]
 TS_COLS = {"updated_at", "deleted_at", "created_at", "received_at"}
 INT_COLS = {"quantity", "reorder_point", "version", "delta"}
+DATE_COLS = {"expiry_date"}
+
+# Columns added after the first release. Existing Databricks tables get them
+# automatically (ensure_schema), so a deployed sync upgrades itself.
+ADDED_ITEM_COLS = {
+    "category": "STRING",
+    "unit": "STRING",
+    "storage": "STRING",
+    "expiry_date": "DATE",
+    "allergens": "STRING",
+    "supplier": "STRING",
+}
 
 SOURCES = {
     # source name: (supabase table, watermark column, columns)
@@ -91,6 +107,8 @@ def normalise(row: dict, cols: list[str]) -> dict:
             out[c] = iso(ts) if ts else None
         elif c in INT_COLS:
             out[c] = None if v is None else int(v)
+        elif c in DATE_COLS:
+            out[c] = None if not v else str(v)[:10]  # YYYY-MM-DD
         else:
             out[c] = None if v is None else str(v)
     return out
@@ -115,6 +133,8 @@ def values_clause(rows: list[dict], cols: list[str]) -> tuple[str, dict[str, Any
                 cells.append(f"CAST(:{p} AS TIMESTAMP)")
             elif c in INT_COLS:
                 cells.append(f"CAST(:{p} AS INT)")
+            elif c in DATE_COLS:
+                cells.append(f"CAST(:{p} AS DATE)")
             else:
                 cells.append(f"CAST(:{p} AS STRING)")
         tuples.append("(" + ", ".join(cells) + ")")
@@ -171,6 +191,15 @@ ON t.id = s.id
 WHEN NOT MATCHED
   THEN INSERT ({cols}, _merged_at) VALUES ({', '.join('s.' + c for c in MOVE_COLS)}, current_timestamp())
 """.strip()
+
+
+def is_view(stmt: str) -> bool:
+    return stmt.upper().startswith("CREATE OR REPLACE VIEW")
+
+
+def missing_columns(existing: Iterable[str]) -> dict[str, str]:
+    have = {c.lower() for c in existing}
+    return {c: t for c, t in ADDED_ITEM_COLS.items() if c not in have}
 
 
 def setup_statements(sql_text: str, catalog: str) -> list[str]:
@@ -238,6 +267,35 @@ WHEN NOT MATCHED THEN INSERT (source, watermark, rows_last_run, updated_at)
     )
 
 
+def table_columns(cur, table: str) -> list[str]:
+    cur.execute(f"DESCRIBE TABLE {table}")
+    cols = []
+    for row in cur.fetchall():
+        name = (row[0] or "").strip()
+        if not name or name.startswith("#"):  # partition / detail sections follow a blank or '#' row
+            break
+        cols.append(name)
+    return cols
+
+
+def ensure_schema(cur, catalog: str) -> bool:
+    """Add columns introduced after the tables were created. Returns True if anything changed."""
+    changed = False
+    for table in (f"{catalog}.bronze.items_raw", f"{catalog}.silver.items"):
+        for col, typ in missing_columns(table_columns(cur, table)).items():
+            log.info("schema: adding %s.%s %s", table, col, typ)
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            changed = True
+    return changed
+
+
+def refresh_views(cur, catalog: str) -> None:
+    text = Path(__file__).with_name("databricks_setup.sql").read_text()
+    for stmt in setup_statements(text, catalog):
+        if is_view(stmt):
+            cur.execute(stmt)
+
+
 def load_bronze(cur, catalog: str, source: str, rows: list[dict], cols: list[str]) -> None:
     norm = [normalise(r, cols) for r in rows]
     for part in chunks(norm, cols):
@@ -262,8 +320,14 @@ def run(full: bool = False, setup: bool = False) -> dict[str, int]:
             if setup:
                 text = Path(__file__).with_name("databricks_setup.sql").read_text()
                 for stmt in setup_statements(text, catalog):
-                    log.info("setup: %s", stmt.splitlines()[0][:80])
-                    cur.execute(stmt)
+                    if not is_view(stmt):  # views last: they need the upgraded columns
+                        log.info("setup: %s", stmt.splitlines()[0][:80])
+                        cur.execute(stmt)
+
+            # tables created by an older version get the new columns; views follow
+            if ensure_schema(cur, catalog) or setup:
+                log.info("setup: refreshing gold views")
+                refresh_views(cur, catalog)
 
             marks = read_watermarks(cur, catalog)
             plan = {}
