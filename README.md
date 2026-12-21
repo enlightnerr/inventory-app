@@ -13,6 +13,16 @@ A manager can open a link on a tablet, scan or search items, add, edit, delete a
 stock (also offline), see at a glance what is expired or expiring this week, record waste,
 then see the same changes appear in a Databricks dashboard, including deletions.
 
+## Live
+
+- **App (production):** https://prod-inventory.vercel.app (sign in with the demo user from Supabase).
+- **Dashboard:** Databricks "Inventory overview", built by `sync/create_dashboard.py`.
+- **Architecture overview:** [`docs/architecture.html`](docs/architecture.html) (progress, diagrams, data flow, components, tools).
+
+![Databricks "Inventory overview" dashboard: item, units-on-hand and low-stock counters, movements over time by reason, and top moved items](docs/screenshots/databricks-dashboard.png)
+
+*Dashboard from the first release (warehouse-supplies demo data). After the food & beverage version is live it also shows expiring stock, waste by category and suppliers.*
+
 ## Architecture
 
 ```
@@ -219,7 +229,8 @@ vercel env add VITE_SUPABASE_ANON_KEY production
 vercel --prod
 ```
 
-Then in Supabase -> Authentication -> URL Configuration, set **Site URL** to the Vercel URL.
+Then in Supabase -> Authentication -> URL Configuration, set **Site URL** to the Vercel URL
+(production: `https://prod-inventory.vercel.app`).
 
 ## 4. Databricks
 

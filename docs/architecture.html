@@ -248,8 +248,8 @@ footer{color:var(--dusk);font-size:14px}
 <section class="band rule" id="progress">
   <div class="wrap">
     <h2>Progress</h2>
-    <p class="sub">Status as of 21 Dec 2026. The first release is on <code>main</code>; the food &amp; beverage version is on the <code>food-and-beverage</code> branch.</p>
-    <div class="bar" role="img" aria-label="9 of 13 milestones done"><i style="width:69%"></i></div>
+    <p class="sub">Status as of 22 Dec 2026. Live app: <a href="https://prod-inventory.vercel.app" style="color:var(--rose)">prod-inventory.vercel.app</a>. The first release is on <code>main</code>; the food &amp; beverage version is on the <code>food-and-beverage</code> branch.</p>
+    <div class="bar" role="img" aria-label="10 of 13 milestones done"><i style="width:77%"></i></div>
     <ul class="steps" id="steps"></ul>
   </div>
 </section>
@@ -339,7 +339,7 @@ footer{color:var(--dusk);font-size:14px}
 </section>
 
 <footer class="band rule">
-  <div class="wrap">Repo: github.com/enlightnerr/inventory-app · More detail in docs/architecture.md, docs/DEMO_SCRIPT.md and README.md.</div>
+  <div class="wrap">App: prod-inventory.vercel.app · Repo: github.com/enlightnerr/inventory-app · More detail in docs/architecture.md, docs/DEMO_SCRIPT.md and README.md.</div>
 </footer>
 
 <script>
@@ -356,7 +356,7 @@ footer{color:var(--dusk);font-size:14px}
     ['done','Done','GitHub + automation','Code pushed; CI tests on every push; sync runs every 5 min (green)'],
     ['done','Done','Rename to Inventory','App title, install name, package name'],
     ['done','Done','Food & beverage version','Categories, units, storage, best-before, allergens, suppliers, waste, expiry alerts; pushed to branch food-and-beverage'],
-    ['you','Your step','Vercel deploy','Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Production and Preview, then redeploy'],
+    ['done','Done','Vercel deploy','Live at prod-inventory.vercel.app'],
     ['you','Your step','Go live with F&B','Run schema.sql + seed.sql in Supabase, merge the pull request, run create_dashboard.py'],
     ['next','Next','Batch tracking','Several deliveries per product, each with its own best-before; first-expiry-first-out picking'],
     ['next','Next','Costs, sites, real-time','Waste in money, multi-site, change-data-capture instead of 5-min batches, demand forecasting'],
