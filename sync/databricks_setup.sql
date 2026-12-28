@@ -1,5 +1,7 @@
--- Databricks setup for the Tablet Inventory MVP.
--- Run once in the SQL editor, or `python sync.py --setup`.
+-- Databricks setup for the food & beverage inventory.
+-- Run once with `python sync.py --setup` (or in the SQL editor for a brand-new catalog).
+-- Tables created by an older version are upgraded by sync.py itself: it adds missing
+-- columns and then re-creates the views, so do not run this file by hand to upgrade.
 -- If your workspace cannot create catalogs, set DATABRICKS_CATALOG=workspace
 -- (sync.py --setup rewrites the catalog name) or replace `inventory` below.
 
@@ -24,6 +26,12 @@ CREATE TABLE IF NOT EXISTS inventory.bronze.items_raw (
   name STRING,
   barcode STRING,
   location STRING,
+  category STRING,
+  unit STRING,
+  storage STRING,
+  expiry_date DATE,
+  allergens STRING,
+  supplier STRING,
   quantity INT,
   reorder_point INT,
   version INT,
@@ -50,6 +58,12 @@ CREATE TABLE IF NOT EXISTS inventory.silver.items (
   name STRING,
   barcode STRING,
   location STRING,
+  category STRING,
+  unit STRING,
+  storage STRING,
+  expiry_date DATE,
+  allergens STRING,
+  supplier STRING,
   quantity INT,
   reorder_point INT,
   version INT,
@@ -77,6 +91,19 @@ SELECT
   name,
   barcode,
   location,
+  category,
+  COALESCE(unit, 'each') AS unit,
+  COALESCE(storage, 'ambient') AS storage,
+  expiry_date,
+  datediff(DAY, current_date(), expiry_date) AS days_to_expiry,
+  CASE
+    WHEN expiry_date IS NULL THEN 'no date'
+    WHEN expiry_date < current_date() THEN 'expired'
+    WHEN expiry_date <= date_add(current_date(), 7) THEN 'expiring'
+    ELSE 'ok'
+  END AS expiry_status,
+  allergens,
+  supplier,
   quantity,
   reorder_point,
   quantity <= reorder_point AS low_stock,
@@ -93,3 +120,15 @@ SELECT
   SUM(ABS(delta)) AS units_moved
 FROM inventory.silver.movements
 GROUP BY CAST(created_at AS DATE), reason;
+
+-- Waste (spoiled, damaged, expired) per day and category, in each item's own unit.
+CREATE OR REPLACE VIEW inventory.gold.waste_summary AS
+SELECT
+  CAST(m.created_at AS DATE) AS day,
+  COALESCE(i.category, 'Uncategorised') AS category,
+  COUNT(*) AS waste_events,
+  SUM(-m.delta) AS units_wasted
+FROM inventory.silver.movements m
+JOIN inventory.silver.items i ON i.id = m.item_id
+WHERE m.reason = 'waste'
+GROUP BY CAST(m.created_at AS DATE), COALESCE(i.category, 'Uncategorised');

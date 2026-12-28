@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InventoryDB } from './db';
-import { adjustStock, createItem, deleteItem, updateItem } from './repo';
+import { adjustStock, createItem, deleteItem, normaliseAllergens, updateItem, ValidationError } from './repo';
 import { NetworkError, PermanentError, type RemoteApi } from './remote';
 import { PULL_TOKEN, SyncEngine } from './sync';
-import type { Item, ItemFields, Movement, NewItem } from './types';
+import { daysUntil, expiryLabel, expiryStatus, type Item, type ItemFields, type Movement, type NewItem } from './types';
 
 /** In-memory server with the same rules as supabase/schema.sql. */
 class FakeServer implements RemoteApi {
@@ -75,7 +75,17 @@ let server: FakeServer;
 let online: boolean;
 let engine: SyncEngine;
 
-const base = { barcode: null, location: 'MAIN', reorder_point: 5 };
+const base = {
+  barcode: null,
+  location: 'MAIN',
+  category: 'Dairy',
+  unit: 'bottle',
+  storage: 'chilled' as const,
+  expiry_date: '2026-12-31',
+  allergens: 'milk',
+  supplier: 'Northfield Dairy Co.',
+  reorder_point: 5,
+};
 
 beforeEach(async () => {
   db = new InventoryDB(`test-${++n}`);
@@ -145,7 +155,7 @@ describe('outbox', () => {
 
   it('moves a permanently rejected entry aside so the queue keeps flowing', async () => {
     server.items.set('x', {
-      id: 'x', sku: 'DUP', name: 'Taken', barcode: null, location: 'MAIN',
+      ...base, id: 'x', sku: 'DUP', name: 'Taken',
       quantity: 1, reorder_point: 1, version: 1, updated_at: '2026-01-01T00:00:00.000Z', deleted_at: null,
     });
     await createItem(db, { ...base, sku: 'DUP', name: 'Clash', quantity: 0 });
@@ -225,5 +235,81 @@ describe('pull', () => {
     expect(server.items.get(a.id)!.name).toBe('Local');
     expect((await db.items.get(a.id))!.name).toBe('Local');
     expect((await db.items.get(a.id))!.version).toBeGreaterThan(1);
+  });
+});
+
+describe('food & beverage fields', () => {
+  it('sends the new fields to the server on create and on edit', async () => {
+    const a = await createItem(db, { ...base, sku: 'MILK', name: 'Milk', allergens: ' Milk ,milk', quantity: 4 });
+    await updateItem(db, a.id, { expiry_date: '2027-01-05', storage: 'frozen' });
+    await engine.syncNow();
+    const s = server.items.get(a.id)!;
+    expect(s).toMatchObject({
+      category: 'Dairy',
+      unit: 'bottle',
+      storage: 'frozen',
+      expiry_date: '2027-01-05',
+      allergens: 'milk',
+      supplier: 'Northfield Dairy Co.',
+    });
+  });
+
+  it('fills defaults when the caller leaves fields out', async () => {
+    const { category: _c, unit: _u, storage: _s, expiry_date: _e, allergens: _a, supplier: _p, ...old } = base;
+    const a = await createItem(db, { ...(old as typeof base), sku: 'OLD', name: 'Old form', quantity: 1 });
+    expect(a).toMatchObject({ unit: 'each', storage: 'ambient', category: null, expiry_date: null });
+  });
+
+  it('rejects a bad storage value or date', async () => {
+    await expect(
+      createItem(db, { ...base, sku: 'X', name: 'X', storage: 'warm' as never, quantity: 0 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      createItem(db, { ...base, sku: 'Y', name: 'Y', expiry_date: '31/12/2026', quantity: 0 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('records waste as a movement like any other', async () => {
+    const a = await createItem(db, { ...base, sku: 'W', name: 'Yogurt', quantity: 10 });
+    await engine.syncNow();
+    await adjustStock(db, a.id, -3, 'waste', 'dev');
+    await engine.syncNow();
+    expect(server.items.get(a.id)!.quantity).toBe(7);
+    expect([...server.movements.values()].map((m) => m.reason)).toEqual(['waste']);
+  });
+
+  it('normalises allergens', () => {
+    expect(normaliseAllergens('Milk;  Gluten, milk ,')).toBe('milk, gluten');
+    expect(normaliseAllergens('  ')).toBeNull();
+  });
+
+  it('computes days to expiry and the status in local calendar days', () => {
+    const today = new Date(2026, 11, 21, 23, 30); // late evening must not round into tomorrow
+    expect(daysUntil('2026-12-21', today)).toBe(0);
+    expect(daysUntil('2026-12-28', today)).toBe(7);
+    expect(daysUntil('2026-12-20', today)).toBe(-1);
+    expect(daysUntil('2027-01-01', today)).toBe(11);
+    expect(expiryStatus({ expiry_date: '2026-12-20' }, today)).toBe('expired');
+    expect(expiryStatus({ expiry_date: '2026-12-28' }, today)).toBe('soon');
+    expect(expiryStatus({ expiry_date: '2026-12-29' }, today)).toBe('ok');
+    expect(expiryStatus({ expiry_date: null }, today)).toBe('none');
+    expect(expiryLabel({ expiry_date: '2026-12-22' }, today)).toBe('Expires tomorrow');
+    expect(expiryLabel({ expiry_date: '2026-12-19' }, today)).toBe('Expired 2d ago');
+  });
+});
+
+describe('upgrade from the first release', () => {
+  it('forgets the pull token so every item is re-read with its new columns', async () => {
+    const Dexie = (await import('dexie')).default;
+    const name = `upgrade-${++n}`;
+    const v1 = new Dexie(name);
+    v1.version(1).stores({ items: 'id, sku, barcode, name, updated_at', movements: 'id, item_id, created_at', outbox: '++seq, itemId', failed: '++seq, itemId', meta: 'key' });
+    await v1.table('meta').put({ key: PULL_TOKEN, value: '2026-12-01T00:00:00Z' });
+    await v1.table('meta').put({ key: 'last_synced_at', value: '2026-12-01T00:00:00Z' });
+    v1.close();
+
+    const v2 = new InventoryDB(name);
+    expect(await v2.getMeta(PULL_TOKEN)).toBeNull();
+    expect(await v2.getMeta('last_synced_at')).toBe('2026-12-01T00:00:00Z');
   });
 });

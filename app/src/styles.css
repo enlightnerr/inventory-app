@@ -10,6 +10,7 @@
   --warn: #b26a00;
   --warn-bg: #fff4e0;
   --danger: #c62828;
+  --danger-bg: #fdecea;
   --pending: #b26a00;
   --radius: 14px;
   --tap: 56px;
@@ -120,7 +121,8 @@ code {
   margin-bottom: 8px;
 }
 
-input {
+input,
+select {
   width: 100%;
   min-height: var(--tap);
   padding: 0 16px;
@@ -130,7 +132,8 @@ input {
   background: #fff;
   color: var(--text);
 }
-input:focus {
+input:focus,
+select:focus {
   outline: 3px solid #9cc2e5;
   border-color: var(--brand);
 }
@@ -233,6 +236,23 @@ label {
 .chip.active .count {
   background: #fff;
 }
+.chip .count.danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.category-bar {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: -6px 0 16px;
+  padding-bottom: 4px;
+}
+.btn.chip.small {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+  white-space: nowrap;
+}
 
 /* ---------- item list ---------- */
 .item-grid {
@@ -254,6 +274,10 @@ label {
   border: 1px solid var(--border);
   border-left: 6px solid var(--ok);
   border-radius: var(--radius);
+}
+.item-card.expired {
+  border-left-color: var(--danger);
+  background: linear-gradient(90deg, var(--danger-bg), #fff 40%);
 }
 .item-card.low {
   border-left-color: var(--warn);
@@ -297,6 +321,30 @@ label {
 .tag.warn {
   background: var(--warn-bg);
   color: var(--warn);
+}
+.tag.danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.tag.chilled {
+  background: #e3f2fd;
+  color: #0d5aa7;
+}
+.tag.frozen {
+  background: #e8eaf6;
+  color: #303f9f;
+}
+.item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.item-tags:empty {
+  display: none;
+}
+.capitalize {
+  text-transform: capitalize;
 }
 .tag.pending {
   background: #fff4e0;
@@ -408,7 +456,7 @@ label {
 }
 .segmented {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
 }
 .flash {

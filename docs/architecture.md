@@ -13,11 +13,11 @@ Databricks: bronze -> silver -> gold views -> SQL dashboard
 | Layer | Role | Notes |
 |---|---|---|
 | Tablet IndexedDB | Cache + outbox | All reads come from here, so the app works offline. Cleared on sign-out. |
-| Supabase `items` | Current state, source of truth | `updated_at` and `version` set by triggers. Soft deletes only. |
-| Supabase `stock_movements` | Append-only ledger of quantity deltas | Client-generated `id` makes inserts idempotent. |
+| Supabase `items` | Current state, source of truth | Food & beverage fields: category, unit, storage (ambient/chilled/frozen), best-before date, allergens, supplier. `updated_at` and `version` set by triggers. Soft deletes only. |
+| Supabase `stock_movements` | Append-only ledger of quantity deltas | Reasons: receive, pick, adjust, waste. Client-generated `id` makes inserts idempotent. |
 | Databricks bronze | Every row version received | Merged on `(id, version)` / `id`, so reruns add nothing. |
 | Databricks silver | One row per item / movement | `MERGE` keeps the newest version; `deleted_at` carried through. |
-| Databricks gold | Views for the dashboard | `current_stock` hides deleted items; `movement_summary` per day and reason. |
+| Databricks gold | Views for the dashboard | `current_stock` hides deleted items and adds `days_to_expiry` / `expiry_status`; `movement_summary` per day and reason; `waste_summary` per day and category. |
 
 ## Write path (tablet)
 
@@ -49,6 +49,8 @@ Triggers in `supabase/schema.sql` guarantee:
 4. `MERGE` silver from bronze over the same window, taking the newest version per id.
 5. Move the watermark to the newest timestamp seen, only after both merges succeed.
 
+Before step 3, the run adds any columns that the Databricks tables are missing (tables created by an older version) and re-creates the gold views, so a deployed sync upgrades itself.
+
 A rerun re-reads the overlap window and changes nothing. A run that dies after step 3 is completed by the next run, because step 4 reads from bronze, not from memory.
 
 ## Security
@@ -64,3 +66,6 @@ A rerun re-reads the overlap window and changes nothing. A run that dies after s
 - Pull is polling (30 s and on reconnect), not realtime.
 - GitHub cron runs every 5 minutes at best, and often starts late. Run `sync.py` by hand for a live demo.
 - A rejected offline create (duplicate SKU) stays visible locally until sign-out; the badge lists it.
+- Expiry is tracked per product, not per batch: `expiry_date` is the best-before of the oldest stock on hand, updated by hand when that stock is used up. Full lot tracking (several batches per product, each with its own date and quantity, FEFO picking) is the next step if needed.
+- Quantities are whole numbers. For loose produce or meat sold by weight, count in a whole unit (kg, tray, case).
+- Waste is counted in each product's own unit, so the dashboard compares waste *events* across categories, not units. Adding a unit cost would allow waste in money.

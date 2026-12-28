@@ -10,7 +10,20 @@ export default function NewItem({ barcode }: { barcode?: string }) {
     <section className="card">
       <h2>Add item</h2>
       <ItemForm
-        initial={{ name: '', sku: '', barcode: barcode ?? '', location: 'MAIN', reorder_point: 10, quantity: 0 }}
+        initial={{
+          name: '',
+          sku: '',
+          barcode: barcode ?? '',
+          location: 'MAIN',
+          category: null,
+          unit: 'each',
+          storage: 'ambient',
+          expiry_date: null,
+          allergens: null,
+          supplier: null,
+          reorder_point: 10,
+          quantity: 0,
+        }}
         showQuantity
         submitLabel="Add item"
         onCancel={() => history.back()}

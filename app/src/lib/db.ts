@@ -17,6 +17,11 @@ export class InventoryDB extends Dexie {
       failed: '++seq, itemId',
       meta: 'key',
     });
+    // v2: food & beverage fields on items. Forget the pull token so the next
+    // sync re-reads every item with its new columns.
+    this.version(2)
+      .stores({})
+      .upgrade((tx) => tx.table('meta').delete('pull_token'));
   }
 
   async getMeta(key: string): Promise<string | null> {

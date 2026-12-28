@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory architecture overview</title>
+<meta name="claude:search" content="A one-page visual overview of an offline-first food and beverage tablet inventory system: build progress, an end-to-end architecture diagram, the write and analytics data flows, the components and how they connect, and the tools used. Dark page with labelled box-and-arrow diagrams, step strips and status lists, like a system design one-pager.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#241629;--line:#3d2a44;--ink:#fff;--soft:#d9cfe0;--dusk:#8f7aa8;--rose:#ff8fa3;--ok:#7fd6a8;--wait:#ffc27a}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;margin:0}
+h1{font-weight:300;font-size:clamp(34px,5vw,52px)}
+h2{font-weight:500;font-size:clamp(26px,3vw,34px);margin-bottom:8px}
+h3{font-weight:600;font-size:18px;margin-bottom:6px}
+p{margin:0}
+.lede{color:var(--soft);max-width:62ch;margin-top:12px}
+.sub{color:var(--soft);margin-bottom:22px;max-width:70ch}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:4px;padding:6px max(5vw,16px);max-width:1240px;margin:0 auto}
+nav a{color:var(--soft);text-decoration:none;padding:10px 12px;border-radius:8px;font-size:15px;white-space:nowrap}
+nav a:hover,nav a:focus-visible{color:var(--ink);background:var(--panel);outline:2px solid var(--rose)}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;margin-top:28px;border-top:1px solid var(--line)}
+.figs div{padding:16px 16px 4px 0}
+.figs b{display:block;font:300 clamp(30px,4vw,44px)/1 "Inter Tight",sans-serif}
+.figs span{color:var(--soft);font-size:14px}
+.figs .hot b{color:var(--rose)}
+figure{margin:0}
+.diagram{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.diagram svg{display:block;width:100%;min-width:860px;height:auto;color:var(--ink)}
+figcaption{color:var(--soft);font-size:14px;margin-top:10px}
+/* progress */
+.bar{height:14px;background:var(--panel);border-radius:99px;overflow:hidden;border:1px solid var(--line);margin:6px 0 20px}
+.bar i{display:block;height:100%;background:var(--ok)}
+.steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}
+.steps li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.steps li small{grid-column:2;color:var(--soft);font-size:14px}
+.pill{font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;white-space:nowrap;grid-row:span 2}
+.done .pill{background:#1f3b2d;color:var(--ok)}
+.you .pill{background:#43301a;color:var(--wait)}
+.next .pill{background:#2e2238;color:var(--dusk)}
+/* flows */
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:14px 0 30px}
+.flow div{flex:1 1 150px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;position:relative;margin-right:26px;margin-bottom:12px}
+.flow div:last-child{margin-right:0}
+.flow div:not(:last-child)::after{content:"";position:absolute;right:-20px;top:50%;border:8px solid transparent;border-left:12px solid var(--rose);transform:translateY(-50%)}
+.flow b{display:block;font-size:15px}
+.flow span{display:block;color:var(--soft);font-size:14px;line-height:1.4;margin-top:4px}
+.flow em{display:block;font-style:normal;color:var(--rose);font-size:13px;margin-top:6px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;color:var(--soft);font-size:14px}
+/* components */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:28px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;color:var(--dusk);font-weight:500;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)}
+td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{font-weight:600;white-space:nowrap}
+code{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:var(--rose);overflow-wrap:anywhere}
+/* tech */
+.tech{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.tech section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips span{border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:14px;color:var(--soft)}
+.chips span b{color:var(--ink);font-weight:500}
+.rule{border-top:1px solid var(--line)}
+footer{color:var(--dusk);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--dusk);font-weight:500}.stack td:empty{display:none}.flow div{margin-right:0}.flow div:not(:last-child)::after{right:50%;top:auto;bottom:-20px;transform:translateX(50%) rotate(90deg)}.flow div{margin-bottom:26px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap">
+    <h1>Inventory: a tablet in the store room, a dashboard in Databricks</h1>
+    <p class="lede">An offline-first food &amp; beverage inventory app. Staff scan, count, receive and record waste on a tablet, even without Wi-Fi; every change lands in Supabase and reaches a Databricks dashboard within about 5 minutes.</p>
+    <div class="figs">
+      <div><b>3</b><span>platforms: Vercel, Supabase, Databricks</span></div>
+      <div><b>0</b><span>network needed to keep working on the tablet</span></div>
+      <div class="hot"><b>~5 min</b><span>tablet change to dashboard</span></div>
+      <div><b>35</b><span>automated tests (16 app, 19 sync)</span></div>
+    </div>
+  </div>
+</header>
+
+<nav aria-label="Sections"><div class="scroll">
+  <a href="#architecture">Architecture</a><a href="#dataflow">Data flow</a><a href="#progress">Progress</a><a href="#components">Components</a><a href="#model">Data model</a><a href="#tech">Tools &amp; tech</a>
+</div></nav>
+
+<section class="band" id="architecture">
+  <div class="wrap">
+    <h2>Architecture</h2>
+    <p class="sub">Four parts, joined by three hops. The tablet only ever talks to Supabase; Databricks only ever reads from Supabase through the sync job.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1120 560" role="img" aria-label="Tablet PWA hosted on Vercel pushes and pulls changes with Supabase; a Python sync job run by GitHub Actions every 5 minutes copies Supabase rows into Databricks bronze, silver and gold tables that feed a dashboard.">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker>
+            <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8f7aa8"/></marker>
+          </defs>
+          <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+            <!-- hosting row -->
+            <rect x="20" y="16" width="290" height="52" rx="10" fill="none" stroke="#8f7aa8" stroke-dasharray="5 4"/>
+            <text x="165" y="38" text-anchor="middle" font-weight="600">Vercel</text>
+            <text x="165" y="56" text-anchor="middle" fill="#d9cfe0">hosts the app (static PWA)</text>
+            <rect x="700" y="16" width="180" height="52" rx="10" fill="none" stroke="#8f7aa8" stroke-dasharray="5 4"/>
+            <text x="790" y="38" text-anchor="middle" font-weight="600">GitHub</text>
+            <text x="790" y="56" text-anchor="middle" fill="#d9cfe0">code · CI · cron</text>
+            <line x1="165" y1="68" x2="165" y2="104" stroke="#8f7aa8" stroke-width="1.5" marker-end="url(#ag)"/>
+            <text x="175" y="92" fill="#d9cfe0">loads once, then cached</text>
+            <line x1="790" y1="68" x2="790" y2="196" stroke="#8f7aa8" stroke-width="1.5" marker-end="url(#ag)"/>
+            <text x="800" y="140" fill="#d9cfe0">runs every 5 min</text>
+
+            <!-- tablet -->
+            <rect x="20" y="106" width="290" height="430" rx="14" fill="#241629" stroke="#ff8fa3" stroke-width="1.5"/>
+            <text x="38" y="132" font-weight="600" font-size="15">Tablet · React PWA</text>
+            <g>
+              <rect x="38" y="146" width="254" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+              <text x="52" y="168" font-weight="600">Screens</text>
+              <text x="52" y="188" fill="#d9cfe0">List · Item · Scan · Add · Adjust</text>
+              <line x1="165" y1="202" x2="165" y2="222" stroke="currentColor" marker-end="url(#ar)"/>
+              <rect x="38" y="224" width="254" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+              <text x="52" y="246" font-weight="600">IndexedDB (Dexie)</text>
+              <text x="52" y="266" fill="#d9cfe0">items · movements · every read</text>
+              <rect x="38" y="296" width="254" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+              <text x="52" y="318" font-weight="600">Outbox queue</text>
+              <text x="52" y="338" fill="#d9cfe0">ordered local changes, kept offline</text>
+              <rect x="38" y="368" width="254" height="56" rx="8" fill="#1a0f1f" stroke="#ff8fa3"/>
+              <text x="52" y="390" font-weight="600">Sync engine</text>
+              <text x="52" y="410" fill="#d9cfe0">push outbox, then pull · badge</text>
+              <rect x="38" y="440" width="120" height="78" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+              <text x="50" y="462" font-weight="600">Service</text>
+              <text x="50" y="478" font-weight="600">worker</text>
+              <text x="50" y="500" fill="#d9cfe0">offline shell</text>
+              <rect x="172" y="440" width="120" height="78" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+              <text x="184" y="462" font-weight="600">Scanner</text>
+              <text x="184" y="482" fill="#d9cfe0">camera barcode</text>
+              <text x="184" y="500" fill="#d9cfe0">+ manual entry</text>
+              <text x="165" y="290" text-anchor="middle" fill="#ff8fa3" font-size="12">write = IndexedDB + outbox, one transaction</text>
+            </g>
+
+            <!-- tablet <-> supabase -->
+            <line x1="292" y1="384" x2="398" y2="300" stroke="#ff8fa3" stroke-width="2" marker-end="url(#ar)"/>
+            <text x="300" y="318" fill="#ff8fa3" font-weight="600">push</text>
+            <text x="300" y="334" fill="#d9cfe0">HTTPS · user JWT</text>
+            <line x1="398" y1="420" x2="292" y2="406" stroke="#8f7aa8" stroke-width="2" marker-end="url(#ag)"/>
+            <text x="318" y="440" fill="#d9cfe0">pull changes</text>
+            <text x="318" y="456" fill="#d9cfe0">every 30 s</text>
+
+            <!-- supabase -->
+            <rect x="400" y="106" width="260" height="430" rx="14" fill="#241629" stroke="#3d2a44" stroke-width="1.5"/>
+            <text x="418" y="132" font-weight="600" font-size="15">Supabase · system of record</text>
+            <rect x="418" y="146" width="224" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="432" y="168" font-weight="600">Auth</text>
+            <text x="432" y="188" fill="#d9cfe0">email + password → JWT</text>
+            <rect x="418" y="224" width="224" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="432" y="246" font-weight="600">REST API + RLS</text>
+            <text x="432" y="266" fill="#d9cfe0">signed-in: read, add, edit</text>
+            <rect x="418" y="296" width="224" height="150" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="432" y="318" font-weight="600">Postgres</text>
+            <rect x="432" y="330" width="196" height="30" rx="6" fill="none" stroke="#8f7aa8"/>
+            <text x="444" y="350">items</text>
+            <rect x="432" y="368" width="196" height="30" rx="6" fill="none" stroke="#8f7aa8"/>
+            <text x="444" y="388">stock_movements (ledger)</text>
+            <text x="444" y="420" fill="#ff8fa3" font-size="12">trigger: delta → items.quantity</text>
+            <text x="444" y="436" fill="#d9cfe0" font-size="12">version + updated_at by server</text>
+            <rect x="418" y="462" width="224" height="56" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="432" y="484" font-weight="600">Soft deletes only</text>
+            <text x="432" y="504" fill="#d9cfe0">deleted_at, never removed</text>
+
+            <!-- supabase -> sync -->
+            <line x1="660" y1="250" x2="698" y2="250" stroke="#ff8fa3" stroke-width="2" marker-end="url(#ar)"/>
+            <!-- sync -->
+            <rect x="700" y="198" width="180" height="150" rx="14" fill="#241629" stroke="#ff8fa3" stroke-width="1.5"/>
+            <text x="716" y="224" font-weight="600" font-size="15">sync.py</text>
+            <text x="716" y="246" fill="#d9cfe0">Python 3.11</text>
+            <text x="716" y="266" fill="#d9cfe0">service-role key</text>
+            <text x="716" y="286" fill="#d9cfe0">rows since watermark</text>
+            <text x="716" y="306" fill="#d9cfe0">− 5 min overlap</text>
+            <text x="716" y="330" fill="#ff8fa3" font-size="12">idempotent: rerun = no change</text>
+            <line x1="880" y1="250" x2="918" y2="250" stroke="#ff8fa3" stroke-width="2" marker-end="url(#ar)"/>
+            <text x="884" y="240" fill="#ff8fa3" font-size="12">MERGE</text>
+
+            <!-- databricks -->
+            <rect x="920" y="106" width="180" height="430" rx="14" fill="#241629" stroke="#3d2a44" stroke-width="1.5"/>
+            <text x="936" y="132" font-weight="600" font-size="15">Databricks</text>
+            <rect x="936" y="146" width="148" height="62" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="948" y="168" font-weight="600">Bronze</text>
+            <text x="948" y="188" fill="#d9cfe0">every row version</text>
+            <line x1="1010" y1="208" x2="1010" y2="226" stroke="currentColor" marker-end="url(#ar)"/>
+            <rect x="936" y="228" width="148" height="62" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="948" y="250" font-weight="600">Silver</text>
+            <text x="948" y="270" fill="#d9cfe0">one row per id</text>
+            <line x1="1010" y1="290" x2="1010" y2="308" stroke="currentColor" marker-end="url(#ar)"/>
+            <rect x="936" y="310" width="148" height="62" rx="8" fill="#1a0f1f" stroke="#3d2a44"/>
+            <text x="948" y="332" font-weight="600">Gold views</text>
+            <text x="948" y="352" fill="#d9cfe0">stock · expiry · waste</text>
+            <line x1="1010" y1="372" x2="1010" y2="390" stroke="currentColor" marker-end="url(#ar)"/>
+            <rect x="936" y="392" width="148" height="62" rx="8" fill="#1a0f1f" stroke="#ff8fa3"/>
+            <text x="948" y="414" font-weight="600">Dashboard</text>
+            <text x="948" y="434" fill="#d9cfe0">Inventory overview</text>
+            <text x="948" y="486" fill="#d9cfe0">meta.sync_state</text>
+            <text x="948" y="504" fill="#d9cfe0">= watermarks</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>Pink arrows carry changes forward; purple ones are reads and triggers. Keys: the browser holds only the public anon key, and the service-role key lives only in the sync job.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band rule" id="dataflow">
+  <div class="wrap">
+    <h2>Data flow</h2>
+    <p class="sub">One change, end to end: a store-room worker logs 2 expired mozzarella as waste with no Wi-Fi.</p>
+
+    <h3>Write path: tablet → Supabase</h3>
+    <div class="flow">
+      <div><b>Tap Waste −2</b><span>Item screen, big +/− buttons</span><em>instant, offline</em></div>
+      <div><b>Save locally</b><span>IndexedDB updated and the change queued in the outbox, together</span><em>badge: 1 pending</em></div>
+      <div><b>Back online</b><span>Sync engine pushes the outbox in order</span><em>retries on network errors</em></div>
+      <div><b>Supabase</b><span>Movement inserted once (its id is the key); trigger applies −2 to the item</span><em>duplicate sends do nothing</em></div>
+      <div><b>Pull</b><span>Tablets fetch items changed since their last token</span><em>every 30 s · badge: Synced</em></div>
+    </div>
+
+    <h3>Analytics path: Supabase → Databricks</h3>
+    <div class="flow">
+      <div><b>Every 5 min</b><span>GitHub Actions starts sync.py</span><em>or run by hand</em></div>
+      <div><b>Read watermark</b><span>Last change already copied, from meta.sync_state</span></div>
+      <div><b>Fetch</b><span>Items and movements since watermark − 5 min, deletes included</span></div>
+      <div><b>Bronze → Silver</b><span>MERGE: keep every version, then newest per id</span><em>rerun adds nothing</em></div>
+      <div><b>Gold → Dashboard</b><span>Low stock, expiring, waste by category, movements</span><em>watermark moves last</em></div>
+    </div>
+
+    <div class="legend">
+      <span>Quantity changes travel as <b>deltas</b> (−2), never as totals, so two tablets never overwrite each other's counts.</span>
+      <span>Item details (name, date, supplier): <b>last write wins</b>.</span>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="progress">
+  <div class="wrap">
+    <h2>Progress</h2>
+    <p class="sub">Status as of 22 Dec 2026. Live app: <a href="https://prod-inventory.vercel.app" style="color:var(--rose)">prod-inventory.vercel.app</a>. The first release is on <code>main</code>; the food &amp; beverage version is on the <code>food-and-beverage</code> branch.</p>
+    <div class="bar" role="img" aria-label="10 of 13 milestones done"><i style="width:77%"></i></div>
+    <ul class="steps" id="steps"></ul>
+  </div>
+</section>
+
+<section class="band rule" id="components">
+  <div class="wrap grid2">
+    <div>
+      <h2>Components</h2>
+      <p class="sub">What each part does and where it lives in the repo.</p>
+      <table class="stack">
+        <thead><tr><th>Component</th><th>Job</th><th>Code</th></tr></thead>
+        <tbody id="comps"></tbody>
+      </table>
+    </div>
+    <div>
+      <h2>How they connect</h2>
+      <p class="sub">Every connection, its direction and how it is secured.</p>
+      <table class="stack">
+        <thead><tr><th>From → to</th><th>What moves</th><th>How</th></tr></thead>
+        <tbody id="links"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="model">
+  <div class="wrap">
+    <h2>Data model</h2>
+    <p class="sub">Two tables in Supabase, mirrored in Databricks bronze and silver, summarised in gold.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1120 300" role="img" aria-label="items table with food and beverage fields; stock_movements ledger references items and a trigger applies each delta to items.quantity; gold views current_stock, movement_summary and waste_summary are built from silver.">
+          <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker></defs>
+          <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+            <rect x="20" y="20" width="330" height="262" rx="12" fill="#1a0f1f" stroke="#8f7aa8"/>
+            <text x="38" y="46" font-weight="600" font-size="15">items</text>
+            <text x="38" y="72" fill="#d9cfe0">id · sku · name · barcode · location</text>
+            <text x="38" y="96" fill="#ff8fa3">category · unit · storage</text>
+            <text x="38" y="118" fill="#ff8fa3">expiry_date · allergens · supplier</text>
+            <text x="38" y="142" fill="#d9cfe0">quantity · reorder_point</text>
+            <text x="38" y="166" fill="#d9cfe0">version · updated_at · deleted_at</text>
+            <text x="38" y="204" fill="#d9cfe0" font-size="12">pink = food &amp; beverage fields</text>
+            <text x="38" y="224" fill="#d9cfe0" font-size="12">storage: ambient | chilled | frozen</text>
+            <text x="38" y="244" fill="#d9cfe0" font-size="12">quantity changes only via movements</text>
+
+            <rect x="440" y="20" width="300" height="160" rx="12" fill="#1a0f1f" stroke="#8f7aa8"/>
+            <text x="458" y="46" font-weight="600" font-size="15">stock_movements</text>
+            <text x="458" y="72" fill="#d9cfe0">id (from tablet) · item_id · delta</text>
+            <text x="458" y="96" fill="#d9cfe0">reason: receive | pick | adjust | waste</text>
+            <text x="458" y="120" fill="#d9cfe0">device_id · created_at · received_at</text>
+            <text x="458" y="152" fill="#d9cfe0" font-size="12">append-only: no edits, no deletes</text>
+            <line x1="438" y1="100" x2="352" y2="140" stroke="#ff8fa3" stroke-width="2" marker-end="url(#ar2)"/>
+            <text x="360" y="104" fill="#ff8fa3" font-size="12">trigger</text>
+            <text x="360" y="120" fill="#ff8fa3" font-size="12">+ delta</text>
+
+            <rect x="440" y="200" width="300" height="82" rx="12" fill="none" stroke="#3d2a44" stroke-dasharray="5 4"/>
+            <text x="458" y="226" font-weight="600">Tablet IndexedDB</text>
+            <text x="458" y="248" fill="#d9cfe0">items · movements · outbox · failed · meta</text>
+            <text x="458" y="268" fill="#d9cfe0" font-size="12">cleared on sign-out</text>
+
+            <rect x="820" y="20" width="280" height="262" rx="12" fill="#1a0f1f" stroke="#ff8fa3"/>
+            <text x="838" y="46" font-weight="600" font-size="15">Databricks gold</text>
+            <text x="838" y="76" font-weight="600">current_stock</text>
+            <text x="838" y="96" fill="#d9cfe0">live items, low_stock,</text>
+            <text x="838" y="114" fill="#d9cfe0">days_to_expiry, expiry_status</text>
+            <text x="838" y="146" font-weight="600">movement_summary</text>
+            <text x="838" y="166" fill="#d9cfe0">per day and reason</text>
+            <text x="838" y="198" font-weight="600">waste_summary</text>
+            <text x="838" y="218" fill="#d9cfe0">per day and category</text>
+            <text x="838" y="256" fill="#d9cfe0" font-size="12">built from silver.items + silver.movements</text>
+            <line x1="742" y1="100" x2="818" y2="100" stroke="#ff8fa3" stroke-width="2" marker-end="url(#ar2)"/>
+            <text x="750" y="90" fill="#ff8fa3" font-size="12">via sync</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>Expiry status: expired (past date), expiring (within 7 days), ok, or no date.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band rule" id="tech">
+  <div class="wrap">
+    <h2>Tools &amp; technologies</h2>
+    <p class="sub">Grouped by layer.</p>
+    <div class="tech" id="techgrid"></div>
+  </div>
+</section>
+
+<footer class="band rule">
+  <div class="wrap">App: prod-inventory.vercel.app · Repo: github.com/enlightnerr/inventory-app · More detail in docs/architecture.md, docs/DEMO_SCRIPT.md and README.md.</div>
+</footer>
+
+<script>
+{
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const steps = [
+    ['done','Done','Supabase schema','Tables, triggers, row-level security, soft deletes, idempotent movements'],
+    ['done','Done','Offline tablet app','List, search, item detail, add/edit/delete, stock adjust, installable PWA'],
+    ['done','Done','Sync engine','Outbox push in order, pull since token, status badge, failed-change list'],
+    ['done','Done','Barcode scanning','Camera scan with fallback library and manual entry'],
+    ['done','Done','Databricks pipeline','Bronze → silver → gold, watermark, safe reruns'],
+    ['done','Done','Dashboard','Created and published by script; queries documented'],
+    ['done','Done','GitHub + automation','Code pushed; CI tests on every push; sync runs every 5 min (green)'],
+    ['done','Done','Rename to Inventory','App title, install name, package name'],
+    ['done','Done','Food & beverage version','Categories, units, storage, best-before, allergens, suppliers, waste, expiry alerts; pushed to branch food-and-beverage'],
+    ['done','Done','Vercel deploy','Live at prod-inventory.vercel.app'],
+    ['you','Your step','Go live with F&B','Run schema.sql + seed.sql in Supabase, merge the pull request, run create_dashboard.py'],
+    ['next','Next','Batch tracking','Several deliveries per product, each with its own best-before; first-expiry-first-out picking'],
+    ['next','Next','Costs, sites, real-time','Waste in money, multi-site, change-data-capture instead of 5-min batches, demand forecasting'],
+  ];
+  document.getElementById('steps').innerHTML = steps.map(([c,p,t,d]) =>
+    `<li class="${c}"><span class="pill">${esc(p)}</span><b>${esc(t)}</b><small>${esc(d)}</small></li>`).join('');
+
+  const comps = [
+    ['Screens','List with filters (low stock, expiring, category), item detail, add, scan, adjust','app/src/components/'],
+    ['Local store','IndexedDB tables: items, movements, outbox, failed, meta','app/src/lib/db.ts'],
+    ['Local writes','Validate, save, queue each change in one transaction','app/src/lib/repo.ts'],
+    ['Sync engine','Push outbox, pull changes, publish badge state','app/src/lib/sync.ts'],
+    ['Server API','Supabase calls; network vs. permanent errors','app/src/lib/remote.ts'],
+    ['PWA shell','Manifest, icons, service worker, offline load','app/vite.config.ts'],
+    ['Database','Tables, triggers, RLS, upgrade in place','supabase/schema.sql'],
+    ['Sample data','43 F&B products, 14 days of history','supabase/generate_seed.py'],
+    ['Sync job','Supabase → bronze → silver, schema self-upgrade','sync/sync.py'],
+    ['Lakehouse objects','Catalog, schemas, tables, gold views','sync/databricks_setup.sql'],
+    ['Dashboard','Builds and publishes "Inventory overview"','sync/create_dashboard.py'],
+    ['Automation','CI tests; 5-minute sync schedule','.github/workflows/'],
+  ];
+  document.getElementById('comps').innerHTML = comps.map(r =>
+    `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td><code>${esc(r[2])}</code></td></tr>`).join('');
+
+  const links = [
+    ['Vercel → tablet','The app files','HTTPS, once; then from the service worker cache'],
+    ['Tablet → Supabase Auth','Email + password','Returns a session token, kept for offline use'],
+    ['Tablet → Supabase','Creates, edits, deletes, movements','REST, anon key + user token, RLS'],
+    ['Supabase → tablet','Items changed since last pull','Every 30 s, on reconnect, on app focus'],
+    ['GitHub Actions → sync.py','Start a run','Cron every 5 min, or Run workflow'],
+    ['Supabase → sync.py','New and changed rows','Service-role key from GitHub secrets'],
+    ['sync.py → Databricks','Bronze/silver MERGE, watermark','SQL warehouse, access token'],
+    ['Databricks → manager','Dashboard','Published Databricks dashboard'],
+  ];
+  document.getElementById('links').innerHTML = links.map(r =>
+    `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+
+  const tech = [
+    ['Tablet app',['React 19','TypeScript','Vite','vite-plugin-pwa','Dexie (IndexedDB)','BarcodeDetector','ZXing','plain CSS']],
+    ['Backend',['Supabase','Postgres','PostgREST','Row-level security','Supabase Auth','supabase-js']],
+    ['Data pipeline',['Python 3.11','supabase-py','databricks-sql-connector','Delta tables','MERGE INTO']],
+    ['Analytics',['Databricks SQL warehouse','Unity Catalog','Lakeview dashboard','Free Edition works']],
+    ['Hosting & automation',['Vercel','GitHub','GitHub Actions (CI + cron)','GitHub secrets']],
+    ['Testing',['Vitest','fake-indexeddb','pytest','DuckDB (runs the MERGE SQL)']],
+  ];
+  document.getElementById('techgrid').innerHTML = tech.map(([h,list]) =>
+    `<section><h3>${esc(h)}</h3><div class="chips">${list.map(t=>`<span>${esc(t)}</span>`).join('')}</div></section>`).join('');
+}
+</script>
+</body>
+</html>

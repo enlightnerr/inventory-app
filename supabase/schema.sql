@@ -1,5 +1,6 @@
--- Tablet Inventory MVP: Supabase schema
--- Run in the Supabase SQL editor (or `supabase db push`). Safe to re-run.
+-- Food & beverage inventory: Supabase schema
+-- Run in the Supabase SQL editor (or `supabase db push`). Safe to re-run: on an
+-- existing database it adds the food & beverage columns and the 'waste' reason.
 
 create extension if not exists pgcrypto;
 
@@ -13,6 +14,13 @@ create table if not exists public.items (
   name text not null,
   barcode text,
   location text default 'MAIN',
+  category text,                                   -- Beverages, Dairy, Bakery, ...
+  unit text not null default 'each',               -- unit of measure for quantity: each, case, kg, L, ...
+  storage text not null default 'ambient'
+    check (storage in ('ambient', 'chilled', 'frozen')),
+  expiry_date date,                                -- best-before / use-by of the oldest stock on hand
+  allergens text,                                  -- comma-separated, lower case: "milk, gluten"
+  supplier text,
   quantity integer not null default 0,
   reorder_point integer not null default 10,
   version integer not null default 1,
@@ -20,18 +28,34 @@ create table if not exists public.items (
   deleted_at timestamptz                           -- soft delete
 );
 
+-- Upgrade a database created before the food & beverage columns existed.
+alter table public.items add column if not exists category text;
+alter table public.items add column if not exists unit text not null default 'each';
+alter table public.items add column if not exists storage text not null default 'ambient';
+alter table public.items add column if not exists expiry_date date;
+alter table public.items add column if not exists allergens text;
+alter table public.items add column if not exists supplier text;
+alter table public.items drop constraint if exists items_storage_check;
+alter table public.items add constraint items_storage_check check (storage in ('ambient', 'chilled', 'frozen'));
+
 create index if not exists items_updated_at_idx on public.items (updated_at);
+create index if not exists items_expiry_date_idx on public.items (expiry_date) where deleted_at is null;
 create index if not exists items_barcode_idx on public.items (barcode);
 
 create table if not exists public.stock_movements (
   id uuid primary key,                             -- client-generated, idempotency key
   item_id uuid references public.items(id),
   delta integer not null,
-  reason text check (reason in ('receive', 'pick', 'adjust')),
+  reason text check (reason in ('receive', 'pick', 'adjust', 'waste')),  -- waste: spoiled, damaged or expired
   device_id text,
   created_at timestamptz not null default now(),   -- when it happened (device clock)
   received_at timestamptz not null default now()   -- when the server got it (sync watermark)
 );
+
+-- Upgrade: allow the 'waste' reason on a database created before it existed.
+alter table public.stock_movements drop constraint if exists stock_movements_reason_check;
+alter table public.stock_movements add constraint stock_movements_reason_check
+  check (reason in ('receive', 'pick', 'adjust', 'waste'));
 
 create index if not exists stock_movements_received_at_idx on public.stock_movements (received_at);
 create index if not exists stock_movements_item_idx on public.stock_movements (item_id);
